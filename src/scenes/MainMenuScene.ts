@@ -36,8 +36,7 @@ export class MainMenuScene extends Phaser.Scene {
     btn.on('pointerover', () => btn.setFillStyle(0xaa66cc));
     btn.on('pointerout', () => btn.setFillStyle(0x8844aa));
     btn.on('pointerdown', () => {
-      this.scene.start('Game');
-      this.scene.launch('HUD');
+      this.scene.start('KingdomSelect');
     });
 
     // Controls hint

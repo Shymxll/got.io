@@ -1,5 +1,6 @@
 import Phaser from 'phaser';
 import { TILE_SIZE } from '../config.ts';
+import type { Kingdom } from '../kingdoms.ts';
 
 export class Building extends Phaser.GameObjects.Container {
   tileX: number;
@@ -7,7 +8,7 @@ export class Building extends Phaser.GameObjects.Container {
   ownerId: string;
   type: 'castle';
 
-  constructor(scene: Phaser.Scene, tileX: number, tileY: number, ownerId: string) {
+  constructor(scene: Phaser.Scene, tileX: number, tileY: number, ownerId: string, kingdom: Kingdom) {
     const worldX = tileX * TILE_SIZE + TILE_SIZE / 2;
     const worldY = tileY * TILE_SIZE + TILE_SIZE / 2;
     super(scene, worldX, worldY);
@@ -18,19 +19,19 @@ export class Building extends Phaser.GameObjects.Container {
     this.type = 'castle';
 
     // Castle body (slightly larger than a tile)
-    const body = scene.add.rectangle(0, 0, TILE_SIZE + 8, TILE_SIZE + 8, 0x8844aa);
-    body.setStrokeStyle(2, 0xddaaff);
+    const body = scene.add.rectangle(0, 0, TILE_SIZE + 8, TILE_SIZE + 8, kingdom.primary);
+    body.setStrokeStyle(2, kingdom.secondary);
     this.add(body);
 
     // Tower tops
     const positions = [[-10, -10], [10, -10], [-10, 10], [10, 10]];
     for (const [dx, dy] of positions) {
-      const tower = scene.add.rectangle(dx, dy, 8, 8, 0xaa66cc);
+      const tower = scene.add.rectangle(dx, dy, 8, 8, kingdom.secondary);
       this.add(tower);
     }
 
     // Flag
-    const flag = scene.add.rectangle(0, -20, 4, 10, 0xff4444);
+    const flag = scene.add.rectangle(0, -20, 4, 10, kingdom.flag);
     this.add(flag);
 
     scene.add.existing(this);

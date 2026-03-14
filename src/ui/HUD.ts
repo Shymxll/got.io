@@ -1,7 +1,9 @@
 import Phaser from 'phaser';
 import { SOLDIER_COST, GAME_WIDTH, GAME_HEIGHT } from '../config.ts';
+import type { Kingdom } from '../kingdoms.ts';
 
 export class HUD extends Phaser.Scene {
+  private kingdom!: Kingdom;
   private goldText!: Phaser.GameObjects.Text;
   private recruitBtn!: Phaser.GameObjects.Container;
   private recruitBtnBg!: Phaser.GameObjects.Rectangle;
@@ -10,6 +12,10 @@ export class HUD extends Phaser.Scene {
 
   constructor() {
     super({ key: 'HUD' });
+  }
+
+  init(data: { kingdom: Kingdom }): void {
+    this.kingdom = data.kingdom;
   }
 
   create(): void {
@@ -36,14 +42,24 @@ export class HUD extends Phaser.Scene {
     });
     this.unitCountText.setScrollFactor(0);
 
-    this.selectedText = this.add.text(400, 12, '👑 Tıkla → Komutan oraya gider', {
+    // Kingdom indicator
+    const kingdomSwatch = this.add.rectangle(320, 20, 14, 14, this.kingdom.primary)
+      .setStrokeStyle(1, this.kingdom.secondary)
+      .setScrollFactor(0);
+    kingdomSwatch.setScrollFactor(0);
+    this.add.text(334, 12, this.kingdom.name, {
+      fontSize: '13px',
+      color: '#dddddd',
+    }).setScrollFactor(0);
+
+    this.selectedText = this.add.text(530, 12, '👑 Tıkla → Komutan oraya gider', {
       fontSize: '13px',
       color: '#ffdd88',
     });
     this.selectedText.setScrollFactor(0);
 
     // Help text top right
-    const helpText = this.add.text(GAME_WIDTH - 10, 12, 'WASD: Kamera | Tıkla: Seç/Hareket', {
+    const helpText = this.add.text(GAME_WIDTH - 10, 12, 'WASD: Komutan hareket | Askerler takip eder', {
       fontSize: '12px',
       color: '#888888',
     }).setOrigin(1, 0);

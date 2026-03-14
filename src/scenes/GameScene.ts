@@ -1,5 +1,5 @@
 import Phaser from 'phaser';
-import { GAME_WIDTH, GAME_HEIGHT, TILE_SIZE, SOLDIER_COST } from '../config.ts';
+import { WORLD_WIDTH, WORLD_HEIGHT, TILE_SIZE, SOLDIER_COST, SOLDIER_SPEED } from '../config.ts';
 import { TileMap } from '../map/TileMap.ts';
 import { Player } from '../player/Player.ts';
 import { Unit } from '../entities/Unit.ts';
@@ -8,47 +8,49 @@ import { ResourceNode } from '../entities/ResourceNode.ts';
 import { PathfindingSystem } from '../systems/PathfindingSystem.ts';
 import { ResourceSystem } from '../systems/ResourceSystem.ts';
 import { SelectionSystem } from '../systems/SelectionSystem.ts';
+import type { Kingdom } from '../kingdoms.ts';
 
-const FOLLOW_INTERVAL = 600; // ms — askerler bu sıklıkta komutanı kontrol eder
-const FOLLOW_RADIUS = 2;     // tile — bu mesafeden uzaksa takibe geç
+const FOLLOW_INTERVAL = 600;
+const FOLLOW_RADIUS = 2;
 
 export class GameScene extends Phaser.Scene {
+  private kingdom!: Kingdom;
   private tileMap!: TileMap;
   private player!: Player;
   private commander!: Unit;
   private pathfinding!: PathfindingSystem;
   private resourceSystem!: ResourceSystem;
   private selectionSystem!: SelectionSystem;
-  private cursors!: Phaser.Types.Input.Keyboard.CursorKeys;
   private wasd!: {
     up: Phaser.Input.Keyboard.Key;
     down: Phaser.Input.Keyboard.Key;
     left: Phaser.Input.Keyboard.Key;
     right: Phaser.Input.Keyboard.Key;
   };
-  private readonly CAM_SPEED = 320;
   private followTimer = 0;
+  // Collision yarıçapı (piksel) — tile kenarına çarpmamak için
+  private readonly COLL_R = TILE_SIZE * 0.35;
 
   constructor() {
     super({ key: 'Game' });
   }
 
+  init(data: { kingdom: Kingdom }): void {
+    this.kingdom = data.kingdom;
+  }
+
   create(): void {
-    // 1. Harita
     this.tileMap = new TileMap();
     this.tileMap.create(this);
 
-    // 2. Oyuncu
     this.player = new Player('player');
 
-    // 3. Kale
     const castleTX = 20;
     const castleTY = 15;
-    const castle = new Building(this, castleTX, castleTY, 'player');
+    const castle = new Building(this, castleTX, castleTY, 'player', this.kingdom);
     this.player.addBuilding(castle);
     this.tileMap.setTileBlocked(castleTX, castleTY);
 
-    // 4. Altın madenleri
     for (const pos of [{ x: 8, y: 7 }, { x: 32, y: 8 }, { x: 10, y: 22 }, { x: 30, y: 24 }]) {
       if (this.tileMap.isWalkable(pos.x, pos.y)) {
         const mine = new ResourceNode(this, pos.x, pos.y);
@@ -57,24 +59,19 @@ export class GameScene extends Phaser.Scene {
       }
     }
 
-    // 5. Komutan — kalenin sağına yerleştir
-    this.commander = new Unit(this, castleTX + 2, castleTY, 'player', 'commander');
+    this.commander = new Unit(this, castleTX + 2, castleTY, 'player', 'commander', this.kingdom);
     this.player.addUnit(this.commander);
 
-    // 6. Sistemler
     this.pathfinding = new PathfindingSystem(this.tileMap.walkabilityGrid);
     this.resourceSystem = new ResourceSystem();
-    this.selectionSystem = new SelectionSystem(this, this.tileMap, this.pathfinding);
+    this.selectionSystem = new SelectionSystem(this);
     this.selectionSystem.setCommander(this.commander);
 
-    // 7. Kamera
-    this.cameras.main.setBounds(0, 0, GAME_WIDTH, GAME_HEIGHT);
-    this.cameras.main.scrollX = castleTX * TILE_SIZE - this.scale.width / 2;
-    this.cameras.main.scrollY = castleTY * TILE_SIZE - this.scale.height / 2;
+    // Kamera komutanı takip eder
+    this.cameras.main.setBounds(0, 0, WORLD_WIDTH, WORLD_HEIGHT);
+    this.cameras.main.startFollow(this.commander, true, 0.1, 0.1);
 
-    // 8. Klavye
     this.input.keyboard!.enableGlobalCapture();
-    this.cursors = this.input.keyboard!.createCursorKeys();
     this.wasd = {
       up: this.input.keyboard!.addKey(Phaser.Input.Keyboard.KeyCodes.W),
       down: this.input.keyboard!.addKey(Phaser.Input.Keyboard.KeyCodes.S),
@@ -82,30 +79,18 @@ export class GameScene extends Phaser.Scene {
       right: this.input.keyboard!.addKey(Phaser.Input.Keyboard.KeyCodes.D),
     };
 
-    // 9. Olaylar
     this.game.events.on('recruit-soldier', () => this.recruitSoldier());
-
-    // 10. HUD başlangıç
     this.game.events.emit('gold-changed', this.player.gold);
     this.game.events.emit('unit-count-changed', 0);
   }
 
   update(_time: number, delta: number): void {
-    // Kamera
-    const cam = this.cameras.main;
-    const speed = this.CAM_SPEED * (delta / 1000);
-    if (this.cursors.left.isDown || this.wasd.left.isDown) cam.scrollX -= speed;
-    if (this.cursors.right.isDown || this.wasd.right.isDown) cam.scrollX += speed;
-    if (this.cursors.up.isDown || this.wasd.up.isDown) cam.scrollY -= speed;
-    if (this.cursors.down.isDown || this.wasd.down.isDown) cam.scrollY += speed;
-
-    // Sistemler
+    this.moveCommander(delta);
     this.resourceSystem.update(delta, this.player, (amount) => {
       this.game.events.emit('gold-changed', amount);
     });
     this.selectionSystem.update();
 
-    // Asker takip kontrolü
     this.followTimer += delta;
     if (this.followTimer >= FOLLOW_INTERVAL) {
       this.followTimer = 0;
@@ -113,14 +98,64 @@ export class GameScene extends Phaser.Scene {
     }
   }
 
-  // Askerler komutanın etrafında bir boş tile'a yönlenir
+  private moveCommander(delta: number): void {
+    const speed = SOLDIER_SPEED * 1.4; // komutan askerlerden biraz hızlı
+    const dt = delta / 1000;
+    let vx = 0, vy = 0;
+
+    if (this.wasd.left.isDown) vx -= 1;
+    if (this.wasd.right.isDown) vx += 1;
+    if (this.wasd.up.isDown) vy -= 1;
+    if (this.wasd.down.isDown) vy += 1;
+
+    if (vx === 0 && vy === 0) return;
+
+    // Diyagonal normalizasyon
+    if (vx !== 0 && vy !== 0) {
+      vx *= 0.7071;
+      vy *= 0.7071;
+    }
+
+    const dx = vx * speed * dt;
+    const dy = vy * speed * dt;
+
+    const newX = this.commander.x + dx;
+    const newY = this.commander.y + dy;
+
+    // Eksen bazlı collision (köşelere takılmamak için X ve Y ayrı kontrol)
+    const canX = this.canMoveTo(newX, this.commander.y);
+    const canY = this.canMoveTo(this.commander.x, newY);
+
+    if (canX) this.commander.x = newX;
+    if (canY) this.commander.y = newY;
+
+    // tileX/tileY güncelle (asker takibi için)
+    this.commander.tileX = Math.floor(this.commander.x / TILE_SIZE);
+    this.commander.tileY = Math.floor(this.commander.y / TILE_SIZE);
+  }
+
+  // Verilen dünya koordinatında collision var mı? (sprite köşelerini kontrol et)
+  private canMoveTo(wx: number, wy: number): boolean {
+    const r = this.COLL_R;
+    const checks = [
+      { x: wx - r, y: wy - r },
+      { x: wx + r, y: wy - r },
+      { x: wx - r, y: wy + r },
+      { x: wx + r, y: wy + r },
+    ];
+    for (const p of checks) {
+      const tile = this.tileMap.worldToTile(p.x, p.y);
+      if (!this.tileMap.isWalkable(tile.x, tile.y)) return false;
+    }
+    return true;
+  }
+
   private updateSoldierFollow(): void {
     const cx = this.commander.tileX;
     const cy = this.commander.tileY;
 
-    // Bu tick'te hedeflenen tile'ları kaydet (çakışmayı önle)
     const claimed = new Set<string>();
-    claimed.add(`${cx},${cy}`); // komutanın tile'ı daima reserved
+    claimed.add(`${cx},${cy}`);
 
     const soldiers = this.player.units.filter(u => u.unitType === 'soldier');
 
@@ -128,20 +163,14 @@ export class GameScene extends Phaser.Scene {
       const dist = Math.abs(soldier.tileX - cx) + Math.abs(soldier.tileY - cy);
 
       if (dist <= FOLLOW_RADIUS && !soldier.isMoving) {
-        // Zaten yakında, tile'ını reserved'a ekle
         claimed.add(`${soldier.tileX},${soldier.tileY}`);
         continue;
       }
-
       if (soldier.isMoving) {
-        // Zaten hareket ediyor, hedef tile'ını reserved'a ekle
-        if (soldier.targetTile) {
-          claimed.add(`${soldier.targetTile.x},${soldier.targetTile.y}`);
-        }
+        if (soldier.targetTile) claimed.add(`${soldier.targetTile.x},${soldier.targetTile.y}`);
         continue;
       }
 
-      // Komutan etrafında boş slot bul
       const slot = this.findFollowSlot(cx, cy, claimed);
       if (!slot) continue;
 
@@ -153,15 +182,11 @@ export class GameScene extends Phaser.Scene {
     }
   }
 
-  // Komutan çevresinde (radius içinde) boş ve walk edilebilir tile bulur
-  private findFollowSlot(
-    cx: number, cy: number,
-    claimed: Set<string>,
-  ): { x: number; y: number } | null {
+  private findFollowSlot(cx: number, cy: number, claimed: Set<string>): { x: number; y: number } | null {
     for (let r = 1; r <= FOLLOW_RADIUS + 1; r++) {
       for (let dy = -r; dy <= r; dy++) {
         for (let dx = -r; dx <= r; dx++) {
-          if (Math.abs(dx) + Math.abs(dy) !== r) continue; // sadece bu r'nin kabuk tile'ları
+          if (Math.abs(dx) + Math.abs(dy) !== r) continue;
           const tx = cx + dx;
           const ty = cy + dy;
           const key = `${tx},${ty}`;
@@ -191,7 +216,7 @@ export class GameScene extends Phaser.Scene {
       return;
     }
 
-    const soldier = new Unit(this, freeTile.tileX, freeTile.tileY, 'player', 'soldier');
+    const soldier = new Unit(this, freeTile.tileX, freeTile.tileY, 'player', 'soldier', this.kingdom);
     this.player.addUnit(soldier);
     this.game.events.emit('gold-changed', this.player.gold);
     this.game.events.emit('unit-count-changed', this.player.units.filter(u => u.unitType === 'soldier').length);

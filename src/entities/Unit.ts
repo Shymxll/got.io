@@ -1,5 +1,6 @@
 import Phaser from 'phaser';
 import { TILE_SIZE, SOLDIER_SPEED } from '../config.ts';
+import type { Kingdom } from '../kingdoms.ts';
 
 export type UnitType = 'commander' | 'soldier';
 
@@ -14,7 +15,7 @@ export class Unit extends Phaser.GameObjects.Container {
   private body_sprite: Phaser.GameObjects.Rectangle;
   private direction: 'n' | 's' | 'e' | 'w' = 's';
 
-  constructor(scene: Phaser.Scene, tileX: number, tileY: number, ownerId: string, type: UnitType = 'soldier') {
+  constructor(scene: Phaser.Scene, tileX: number, tileY: number, ownerId: string, type: UnitType = 'soldier', kingdom?: Kingdom) {
     const worldX = tileX * TILE_SIZE + TILE_SIZE / 2;
     const worldY = tileY * TILE_SIZE + TILE_SIZE / 2;
     super(scene, worldX, worldY);
@@ -34,8 +35,8 @@ export class Unit extends Phaser.GameObjects.Container {
       this.add(crown);
       this.setDepth(12);
     } else {
-      // Asker: mavi
-      this.body_sprite = scene.add.rectangle(0, 0, TILE_SIZE - 8, TILE_SIZE - 8, 0x4488ff);
+      // Asker: krallık rengi
+      this.body_sprite = scene.add.rectangle(0, 0, TILE_SIZE - 8, TILE_SIZE - 8, kingdom?.primary ?? 0x4488ff);
       this.add(this.body_sprite);
       // Yön göstergesi
       const dot = scene.add.rectangle(0, -(TILE_SIZE / 2 - 7), 3, 3, 0xffffff);
@@ -84,7 +85,10 @@ export class Unit extends Phaser.GameObjects.Container {
 
     const worldX = next.x * TILE_SIZE + TILE_SIZE / 2;
     const worldY = next.y * TILE_SIZE + TILE_SIZE / 2;
-    const duration = (TILE_SIZE / SOLDIER_SPEED) * 1000;
+
+    // Gerçek piksel mesafesine göre süre (path smoothing sonrası diyagonal segmentler için)
+    const pixelDist = Math.hypot(worldX - this.x, worldY - this.y);
+    const duration = (pixelDist / SOLDIER_SPEED) * 1000;
 
     this.tileX = next.x;
     this.tileY = next.y;
